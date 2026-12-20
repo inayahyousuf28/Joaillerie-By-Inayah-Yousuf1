@@ -1,0 +1,321 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { Download, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AppHeader } from './components/AppHeader';
+import { AtelierView } from './components/AtelierView';
+import { BagView } from './components/BagView';
+import { BottomNav } from './components/BottomNav';
+import { CustomOrderModal } from './components/CustomOrderModal';
+import { ExploreView } from './components/ExploreView';
+import { HomeDashboard } from './components/HomeDashboard';
+import { InstallBanner } from './components/InstallBanner';
+import { OffersView } from './components/OffersView';
+import { ProductDetailModal } from './components/ProductDetailModal';
+import { QrCodeModal } from './components/QrCodeModal';
+import { TrackOrderModal } from './components/TrackOrderModal';
+import { OFFERS } from './data/catalog';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  CartItem,
+  NavTab,
+  PlacedOrder,
+  Product,
+  ProductCategory,
+  WireOption,
+} from './types';
+import { calculateCartTotals } from './utils/bundles';
+
+const CART_KEY = 'joaillerie_cart_v1';
+const WISHLIST_KEY = 'joaillerie_wishlist_v1';
+const LAST_ORDER_KEY = 'joaillerie_last_order_v1';
+const OFFERS_SEEN_KEY = 'joaillerie_offers_seen_v1';
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [exploreCategory, setExploreCategory] = useState<ProductCategory>('All');
+  const [cart, setCart] = useState<CartItem[]>(() => readStorage(CART_KEY, []));
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() =>
+    readStorage(WISHLIST_KEY, [])
+  );
+  const [lastOrder, setLastOrder] = useState<PlacedOrder | null>(() =>
+    readStorage(LAST_ORDER_KEY, null)
+  );
+  const [offersSeen, setOffersSeen] = useState<boolean>(() =>
+    readStorage(OFFERS_SEEN_KEY, false)
+  );
+
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [trackOpen, setTrackOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [installToast, setInstallToast] = useState<string | null>(null);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+  const { isInstalled, install } = usePWAInstall();
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WISHLIST_KEY, JSON.stringify(wishlistIds));
+    } catch {
+      // ignore
+    }
+  }, [wishlistIds]);
+
+  useEffect(() => {
+    try {
+      if (lastOrder) {
+        localStorage.setItem(LAST_ORDER_KEY, JSON.stringify(lastOrder));
+      }
+    } catch {
+      // ignore
+    }
+  }, [lastOrder]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!installToast) return;
+    const t = setTimeout(() => setInstallToast(null), 6500);
+    return () => clearTimeout(t);
+  }, [installToast]);
+
+  const totals = useMemo(() => calculateCartTotals(cart), [cart]);
+
+  const navigateTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    if (tab === 'offers' && !offersSeen) {
+      setOffersSeen(true);
+      try {
+        localStorage.setItem(OFFERS_SEEN_KEY, 'true');
+      } catch {
+        // ignore
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openCollection = (category: ProductCategory) => {
+    setExploreCategory(category);
+    navigateTab('explore');
+  };
+
+  const handleToggleWishlist = (productId: string) => {
+    setWishlistIds((prev) => {
+      const exists = prev.includes(productId);
+      setToast(exists ? 'Removed from saved' : 'Saved to wishlist');
+      return exists ? prev.filter((id) => id !== productId) : [...prev, productId];
+    });
+  };
+
+  const handleAddToBag = (product: Product, wire: WireOption = 'brass') => {
+    setCart((prev) => {
+      const idx = prev.findIndex(
+        (i) => i.productId === product.id && i.wire === wire
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+        return next;
+      }
+      return [...prev, { productId: product.id, quantity: 1, wire }];
+    });
+    setToast(`Added ${product.name}`);
+  };
+
+  const handleUpdateQty = (productId: string, wire: WireOption, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) =>
+          item.productId === productId && item.wire === wire
+            ? { ...item, quantity: item.quantity + delta }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+  };
+
+  const handleRemoveItem = (productId: string, wire: WireOption) => {
+    setCart((prev) =>
+      prev.filter(
+        (item) => !(item.productId === productId && item.wire === wire)
+      )
+    );
+    setToast('Removed from bag');
+  };
+
+  const handlePlaceOrder = (order: PlacedOrder) => {
+    setLastOrder(order);
+    setCart([]);
+  };
+
+  const handleInstallClick = async () => {
+    const outcome = await install();
+    if (outcome === 'accepted') {
+      setInstallToast(null);
+      setInstallBannerDismissed(true);
+      setToast('Installing Joaillerie…');
+    } else if (outcome === 'unavailable') {
+      setInstallToast(
+        "To install: open this link in Chrome/Safari and select 'Add to Home screen' (or uninstall any previous version first)."
+      );
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0E3A34] flex flex-col">
+      {/* Curved Deep Emerald Header */}
+      <AppHeader
+        activeTab={activeTab}
+        itemCount={totals.itemCount}
+        showInstall={!isInstalled}
+        onInstallClick={handleInstallClick}
+        onOpenQr={() => setQrOpen(true)}
+        onNavigateHome={() => navigateTab('home')}
+      />
+
+      {/* Overlapping White Rounded-Top Sheet — Signature reference layout */}
+      <main className="relative -mt-7 flex-1 bg-[#F7F9F8] rounded-t-[30px] shadow-[0_-8px_30px_rgba(0,0,0,0.08)]">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 pt-7 sm:pt-9 pb-28 sm:pb-32">
+          {activeTab === 'home' && (
+            <HomeDashboard
+              wishlistIds={wishlistIds}
+              onOpenCollection={openCollection}
+              onOpenOffers={() => navigateTab('offers')}
+              onOpenBag={() => navigateTab('bag')}
+              onOpenCustom={() => setCustomOpen(true)}
+              onOpenArtisan={() => navigateTab('atelier')}
+              onOpenTrack={() => setTrackOpen(true)}
+              onSelectProduct={(p) => setSelectedProduct(p)}
+              onToggleWishlist={handleToggleWishlist}
+            />
+          )}
+
+          {activeTab === 'explore' && (
+            <ExploreView
+              selectedCategory={exploreCategory}
+              onChangeCategory={setExploreCategory}
+              wishlistIds={wishlistIds}
+              onToggleWishlist={handleToggleWishlist}
+              onSelectProduct={(p) => setSelectedProduct(p)}
+              onQuickAdd={(p) => handleAddToBag(p, 'brass')}
+            />
+          )}
+
+          {activeTab === 'bag' && (
+            <BagView
+              cart={cart}
+              lastOrder={lastOrder}
+              onUpdateQty={handleUpdateQty}
+              onRemoveItem={handleRemoveItem}
+              onPlaceOrder={handlePlaceOrder}
+              onExplore={() => openCollection('All')}
+            />
+          )}
+
+          {activeTab === 'offers' && (
+            <OffersView
+              onBuildBundle={(cat) => openCollection(cat)}
+              onOpenCustom={() => setCustomOpen(true)}
+            />
+          )}
+
+          {activeTab === 'atelier' && (
+            <AtelierView onOpenCustom={() => setCustomOpen(true)} />
+          )}
+        </div>
+      </main>
+
+      {/* Sleek Top Install Instruction Toast */}
+      {installToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md rounded-2xl bg-[#0E3A34] text-white border border-[#E8CFA0]/45 shadow-[0_14px_34px_rgba(0,0,0,0.28)] px-4 py-3 flex items-start gap-3 animate-fade-in"
+        >
+          <span className="mt-0.5 w-7 h-7 rounded-full bg-[#E8CFA0]/20 text-[#E8CFA0] flex items-center justify-center shrink-0">
+            <Download className="w-3.5 h-3.5 stroke-[2.2]" />
+          </span>
+          <p className="flex-1 text-xs sm:text-[13px] leading-relaxed text-white/95">
+            {installToast}
+          </p>
+          <button
+            type="button"
+            onClick={() => setInstallToast(null)}
+            aria-label="Dismiss install instructions"
+            className="-mr-1 -mt-0.5 p-1 rounded-full text-white/70 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Subtle Toast Confirmation */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#172422] text-white px-4 py-2 text-xs font-medium shadow-lg whitespace-nowrap max-w-[90vw] truncate animate-fade-in"
+        >
+          {toast}
+        </div>
+      )}
+
+      {/* Floating Install App Card */}
+      <InstallBanner
+        isInstalled={isInstalled}
+        dismissed={installBannerDismissed}
+        onInstallClick={handleInstallClick}
+        onDismiss={() => setInstallBannerDismissed(true)}
+      />
+
+      {/* Curved Deep Emerald 5-Tab Bottom Navigation Bar */}
+      <BottomNav
+        activeTab={activeTab}
+        cartCount={totals.itemCount}
+        offerBadgeCount={offersSeen ? 0 : OFFERS.length}
+        onSelectTab={navigateTab}
+      />
+
+      {/* Interactive Modals */}
+      <ProductDetailModal
+        product={selectedProduct}
+        wished={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
+        onClose={() => setSelectedProduct(null)}
+        onToggleWishlist={handleToggleWishlist}
+        onAddToBag={handleAddToBag}
+      />
+      <QrCodeModal open={qrOpen} onClose={() => setQrOpen(false)} />
+      <CustomOrderModal open={customOpen} onClose={() => setCustomOpen(false)} />
+      <TrackOrderModal
+        open={trackOpen}
+        lastOrder={lastOrder}
+        onClose={() => setTrackOpen(false)}
+      />
+    </div>
+  );
+}
